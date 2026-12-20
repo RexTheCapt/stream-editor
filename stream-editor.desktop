@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Stream Editor
+Comment=Edit OBS stream recordings, with Claude built in
+Exec=/home/user/storage/apps/stream-editor/bin/stream-editor %f
+Icon=applications-multimedia
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=video/x-matroska;video/mp4;
+StartupWMClass=stream-editor
