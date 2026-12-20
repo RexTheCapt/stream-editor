@@ -333,6 +333,8 @@ class MainWindow(QMainWindow):
         self.inspector.set_project(p)
         self.player.set_project(p, media.load_srt)
         self.player.show_timeline()
+        self.timeline.set_playhead(self.player.position())   # saved playhead
+        self.timeline.follow = True
         self._source_buttons(False)
         self.reload_sources()
         self._title()
@@ -406,9 +408,13 @@ class MainWindow(QMainWindow):
             return bool(self.save())
         return True
 
-    def save(self, ask=False, path=None):
+    def save(self, ask=False, path=None, interactive=True):
+        """interactive=False (sedit/Claude): never open a file dialog, which would block the command."""
         if path:
             path = str(Path(path).expanduser())
+        elif not interactive and not self.project.path:
+            raise EditError("the project has never been saved: give a path, e.g. sedit save ~/storage/Videos/OBS/"
+                            "projects/NAME.sedit.json")
         elif ask or not self.project.path:
             PROJECTS.mkdir(parents=True, exist_ok=True)
             guess = PROJECTS / (Path(next(iter(self.project.sources.values())).path).stem + ".sedit.json"
@@ -418,6 +424,7 @@ class MainWindow(QMainWindow):
                 return None
         if path and not path.endswith(".sedit.json"):
             path += ".sedit.json"
+        self.project.playhead = self.playhead()
         self.project.save(path)
         Path(str(self.project.path) + ".autosave").unlink(missing_ok=True)
         self._title()
@@ -431,7 +438,8 @@ class MainWindow(QMainWindow):
             target = Path(str(self.project.path) + ".autosave") if self.project.path else AUTOSAVE
             target.parent.mkdir(parents=True, exist_ok=True)
             import json
-            target.write_text(json.dumps(self.project.snapshot()))
+            self.project.playhead = self.playhead()
+            target.write_text(json.dumps(self.project.to_file()))
         except Exception as ex:  # noqa: BLE001
             self.msg(f"autosave failed: {ex}")
 

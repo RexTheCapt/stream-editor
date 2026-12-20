@@ -273,7 +273,11 @@ class Player(QOpenGLWidget):
         self.project = project
         self.load_srt = load_srt
         self._edl_sig = None
+        # start where the project was saved (refresh() loads the timeline at _pos)
+        t = min(max(0.0, getattr(project, "playhead", 0.0)), max(0.0, project.video_duration - 0.05))
+        self._pos = self._tl_pos = t
         self.refresh(force=True)
+        self.time_changed.emit(t)
 
     def edl_text(self):
         lines = ["# mpv EDL v0"]

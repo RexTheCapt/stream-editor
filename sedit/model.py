@@ -171,6 +171,7 @@ class Project:
         self._cue_cache: dict = {}
         self.settings = Settings()
         self.path: str | None = None
+        self.playhead = 0.0          # where the timeline playhead was at the last save (view state, not undone)
         self._next = dict(NEXT0)
         self._undo: list[tuple[str, dict]] = []
         self._redo: list[tuple[str, dict]] = []
@@ -339,15 +340,25 @@ class Project:
             raise EditError("no project path")
         p = Path(path)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.snapshot(), indent=1))
+        tmp.write_text(json.dumps(self.to_file(), indent=1))
         tmp.replace(p)
         self.path = str(p)
         self.dirty = False
 
+    def to_file(self):
+        """What goes in the project file: the edit state plus view state like the playhead. The playhead is
+        kept out of snapshot() so undo/redo never moves it."""
+        return self.snapshot() | {"playhead": round(max(0.0, float(self.playhead)), 3)}
+
     @classmethod
     def load(cls, path):
         p = cls()
-        p.restore(json.loads(Path(path).read_text()))
+        d = json.loads(Path(path).read_text())
+        p.restore(d)
+        try:
+            p.playhead = max(0.0, float(d.get("playhead", 0.0)))
+        except (TypeError, ValueError):
+            p.playhead = 0.0
         p.path = str(path)
         return p
 

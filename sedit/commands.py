@@ -449,7 +449,7 @@ def dispatch(ctx, argv, stdin=""):
         return ctx.screenshot(str(FRAME_DIR / "editor.png"))
     if c == "save":
         if hasattr(ctx, "save"):
-            return ctx.save(a.path)
+            return ctx.save(path=a.path, interactive=False)
         p.save(a.path)
         return f"saved {p.path}"
     if c == "batch":

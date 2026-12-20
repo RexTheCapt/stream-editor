@@ -184,3 +184,25 @@ def test_listeners_called_once_per_edit():
     p.listeners.append(seen.append)
     p.insert_at_time("s1", 0, 5, 0)
     assert seen == ["insert clip"]
+
+
+def test_playhead_saved_with_project_but_not_undone(tmp_path):
+    p = proj()
+    p.add_clip("s1", 0, 50)
+    p.playhead = 12.345
+    p.add_clip("s2", 0, 5)
+    p.undo()
+    assert p.playhead == 12.345                # undo never moves the playhead
+    f = tmp_path / "x.sedit.json"
+    p.save(str(f))
+    q = Project.load(str(f))
+    assert q.playhead == 12.345
+    assert "playhead" not in q.snapshot()      # not part of the undo state
+
+
+def test_old_project_without_playhead_starts_at_zero(tmp_path):
+    import json
+    p = proj()
+    f = tmp_path / "old.sedit.json"
+    f.write_text(json.dumps(p.snapshot()))
+    assert Project.load(str(f)).playhead == 0.0

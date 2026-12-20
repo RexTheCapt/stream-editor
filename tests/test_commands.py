@@ -151,3 +151,11 @@ def test_frame(ctx, tmp_path, monkeypatch):
 def test_batch_e_args(ctx):
     out = run(ctx, "batch -e 'add-clip s1 0 2' -e 'marker 1 X'")
     assert out.count("added") == 2
+
+
+def test_save_through_editor_never_opens_a_dialog(ctx):
+    calls = []
+    ctx.save = lambda **kw: calls.append(kw) or "saved"
+    run(ctx, "save /tmp/x.sedit.json")
+    run(ctx, "save")
+    assert calls == [{"path": "/tmp/x.sedit.json", "interactive": False}, {"path": None, "interactive": False}]
