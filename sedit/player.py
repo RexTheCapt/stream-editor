@@ -88,6 +88,7 @@ class Player(QOpenGLWidget):
         if not self._ctx:
             return
         r = self.devicePixelRatio()
+        self._reset_gl_state()
         self._ctx.render(flip_y=True, opengl_fbo={"w": int(self.width() * r), "h": int(self.height() * r),
                                                    "fbo": self.defaultFramebufferObject()})
         p = QPainter(self)
@@ -98,6 +99,24 @@ class Player(QOpenGLWidget):
             self._paint_extras(p)
         finally:
             p.end()
+
+    # glPixelStorei targets, then capabilities: QPainter's GL paint engine (overlays, subtitles) leaves e.g.
+    # GL_UNPACK_ROW_LENGTH / scissor / blend set after each frame. mpv then uploads its dither texture with the
+    # wrong row layout on the next frame, which shows as rows of coloured dots over dark areas of the video.
+    # The export never goes through this path, so only the preview had the artifacts.
+    _PIXEL_STORE = ((0x0CF5, 4), (0x0CF2, 0), (0x0CF3, 0), (0x0CF4, 0), (0x806E, 0), (0x806D, 0),   # UNPACK_*
+                    (0x0D05, 4), (0x0D02, 0), (0x0D03, 0), (0x0D04, 0))                            # PACK_*
+    _DISABLE = (0x0C11, 0x0BE2, 0x0B90, 0x0B71, 0x0B44)  # SCISSOR, BLEND, STENCIL, DEPTH, CULL_FACE
+
+    def _reset_gl_state(self):
+        ctx = QOpenGLContext.currentContext()
+        if not ctx:
+            return
+        f = ctx.functions()
+        for pname, val in self._PIXEL_STORE:
+            f.glPixelStorei(pname, val)
+        for cap in self._DISABLE:
+            f.glDisable(cap)
 
     def closeEvent(self, e):
         self.shutdown()
