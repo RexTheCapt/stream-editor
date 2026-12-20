@@ -99,3 +99,15 @@ def test_export_nvenc(project, tmp_path):
     out = tmp_path / "nv.mp4"
     render.export(project, out, media.load_srt)
     assert abs(float(streams(out)["format"]["duration"]) - 4.0) < 0.15
+
+
+def test_run_ffmpeg_survives_chatty_stderr():
+    """Regression: ebur128 at -v info writes far more than the 64 KB pipe buffer to stderr; the loudness
+    step used to deadlock on it (16 min cut: ~1.2 MB of stderr, export stuck at 'measuring loudness')."""
+    import time
+    cmd = ["ffmpeg", "-nostdin", "-v", "info", "-f", "lavfi", "-i", "sine=f=440:d=600:sample_rate=48000",
+           "-filter_complex", "[0:a]ebur128[e]", "-map", "[e]", "-f", "null", "-", "-progress", "pipe:1", "-nostats"]
+    t = time.time()
+    err = render.run_ffmpeg(cmd, lambda _t: None)
+    assert time.time() - t < 30
+    assert "Integrated loudness" in err      # the summary at the end of stderr is kept

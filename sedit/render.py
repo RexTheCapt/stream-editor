@@ -141,8 +141,18 @@ def part_plan(project, idx, workdir, encoder="h264_nvenc"):
 
 
 def run_ffmpeg(cmd, on_time=None, cancel=lambda: False):
-    """Run ffmpeg with -progress pipe:1; on_time(seconds) as it goes. Raises on failure / Cancelled."""
+    """Run ffmpeg with -progress pipe:1; on_time(seconds) as it goes. Raises on failure / Cancelled.
+
+    stderr is drained by a thread the whole time. Reading it only at the end deadlocks as soon as ffmpeg
+    writes more than the pipe buffer (64 KB): ebur128 at -v info logs a line per 0.1 s of audio, about
+    1.2 MB for a 16 min cut, so ffmpeg blocked on stderr while we waited on stdout. The returned text is
+    the tail of stderr, which is where ebur128's summary is."""
+    import collections
+    import threading
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    tail = collections.deque(maxlen=400)
+    drain = threading.Thread(target=lambda: tail.extend(p.stderr), daemon=True)
+    drain.start()
     try:
         for line in p.stdout:
             if cancel():
@@ -153,11 +163,12 @@ def run_ffmpeg(cmd, on_time=None, cancel=lambda: False):
                     on_time(int(line.split("=")[1]) / 1e6)
                 except ValueError:
                     pass
-        err = p.stderr.read()
         p.wait()
     finally:
         if p.poll() is None:
             p.kill()
+        drain.join(timeout=5)
+    err = "".join(tail)
     if p.returncode:
         raise RuntimeError(f"ffmpeg failed ({p.returncode}): {err.strip()[-800:]}")
     return err
