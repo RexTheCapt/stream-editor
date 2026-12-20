@@ -106,6 +106,20 @@ class Marker:
 
 
 @dataclass
+class SubEdit:
+    """A change to one subtitle line, kept in the project (the recording's .srt is never modified).
+    orig = start time (source seconds) of the .srt line it changes; None = a line added in the editor.
+    Times are source times, so the edit follows the line through any trims and moves of the clips."""
+    id: str
+    src: str
+    orig: float | None
+    start: float
+    end: float
+    text: str
+    deleted: bool = False
+
+
+@dataclass
 class Settings:
     width: int = 2560
     height: int = 1440
@@ -118,6 +132,7 @@ class Settings:
 
 
 KINDS = {"c": Clip, "o": Overlay, "a": AudioClip, "m": Marker}
+NEXT0 = {"s": 1, "c": 1, "o": 1, "a": 1, "m": 1, "t": 1}
 
 
 class EditError(ValueError):
@@ -152,9 +167,11 @@ class Project:
         self.overlays: list[Overlay] = []
         self.music: list[AudioClip] = []
         self.markers: list[Marker] = []
+        self.sub_edits: list[SubEdit] = []
+        self._cue_cache: dict = {}
         self.settings = Settings()
         self.path: str | None = None
-        self._next = {"s": 1, "c": 1, "o": 1, "a": 1, "m": 1}
+        self._next = dict(NEXT0)
         self._undo: list[tuple[str, dict]] = []
         self._redo: list[tuple[str, dict]] = []
         self._depth = 0
@@ -278,6 +295,7 @@ class Project:
         return label
 
     def _notify(self, label):
+        self._cue_cache.clear()
         for fn in list(self.listeners):
             fn(label)
 
@@ -291,6 +309,7 @@ class Project:
             "overlays": [asdict(o) for o in self.overlays],
             "music": [asdict(a) for a in self.music],
             "markers": [asdict(m) for m in self.markers],
+            "sub_edits": [asdict(e) for e in self.sub_edits],
             "next": dict(self._next),
         }
 
@@ -302,10 +321,12 @@ class Project:
         self.overlays = [Overlay(**o) for o in d.get("overlays", [])]
         self.music = [AudioClip(**a) for a in d.get("music", [])]
         self.markers = [Marker(**m) for m in d.get("markers", [])]
-        self._next = d.get("next") or self._next
+        self.sub_edits = [SubEdit(**e) for e in d.get("sub_edits", [])]
+        self._cue_cache = {}
+        self._next = {**NEXT0, **(d.get("next") or {})}   # projects saved before a kind existed lack its key
         # never hand out an id that is already in use
         for k, coll in (("s", self.sources.values()), ("c", self.clips), ("o", self.overlays),
-                        ("a", self.music), ("m", self.markers)):
+                        ("a", self.music), ("m", self.markers), ("t", self.sub_edits)):
             for x in coll:
                 try:
                     self._next[k] = max(self._next[k], int(x.id[1:]) + 1)
@@ -624,18 +645,149 @@ class Project:
         return out
 
     # ------------------------------------------------------------ subtitles
-    def timeline_subs(self, load_srt):
-        """Source subtitle cues mapped through the timeline. load_srt(path) -> [(start, end, text)]."""
+    # Lines are referred to by a "ref": "s1@1192.750" = the .srt line of source s1 that starts at 1192.750 s
+    # (its original start, even after you move it), or a SubEdit id like "t4" for a line added in the editor.
+
+    def source_cues(self, sid, load_srt, include_deleted=False):
+        """The recording's subtitle lines with this project's edits applied, sorted by start:
+        [(start, end, text, ref, state)], state "" | "edited" | "added" | "deleted" (deleted only if asked)."""
+        src = self.sources.get(sid)
+        if src is None:
+            return []
+        base = load_srt(src.srt) if src.srt else []
+        key = (sid, id(base), include_deleted)
+        hit = self._cue_cache.get(key)
+        if hit is not None:
+            return hit
+        edits = {round(e.orig, 3): e for e in self.sub_edits if e.src == sid and e.orig is not None}
+        out = []
+        for a, b, text in base:
+            ref = f"{sid}@{a:.3f}"
+            e = edits.get(round(a, 3))
+            if e is None:
+                out.append((a, b, text, ref, ""))
+            elif e.deleted:
+                if include_deleted:
+                    out.append((a, b, text, ref, "deleted"))
+            else:
+                out.append((e.start, e.end, e.text, ref, "edited"))
+        for e in self.sub_edits:
+            if e.src == sid and e.orig is None:
+                out.append((e.start, e.end, e.text, e.id, "added"))
+        out.sort(key=lambda c: (c[0], c[1]))
+        self._cue_cache[key] = out
+        return out
+
+    def timeline_cues(self, load_srt, include_deleted=False):
+        """Subtitle lines as they fall on the timeline: [(t_start, t_end, text, src, ref, state, offset)],
+        where offset = timeline time - source time inside that clip."""
         out = []
         for c, s in zip(self.clips, self.starts()):
-            src = self.sources[c.src]
-            if not src.srt:
-                continue
-            for a, b, text in load_srt(src.srt):
+            for a, b, text, ref, state in self.source_cues(c.src, load_srt, include_deleted):
                 if b <= c.sin + 0.05 or a >= c.sout - 0.05:
                     continue
-                out.append((max(a, c.sin) - c.sin + s, min(b, c.sout) - c.sin + s, text))
+                off = s - c.sin
+                out.append((max(a, c.sin) + off, min(b, c.sout) + off, text, c.src, ref, state, off))
         return out
+
+    def timeline_subs(self, load_srt):
+        """Subtitles mapped through the timeline, edits applied: [(start, end, text)] (what gets exported)."""
+        return [(a, b, text) for a, b, text, *_ in self.timeline_cues(load_srt)]
+
+    def _sub_target(self, ref, load_srt):
+        """ref -> (source id, the SubEdit or None, the current cue tuple)."""
+        if "@" in ref:
+            sid, _, t = ref.partition("@")
+            if sid not in self.sources:
+                raise EditError(f"no source {sid!r}")
+            orig = round(parse_t(t), 3)
+            for a, b, text in (load_srt(self.sources[sid].srt) if self.sources[sid].srt else []):
+                if round(a, 3) == orig:
+                    break
+            else:
+                raise EditError(f"{sid} has no subtitle line starting at {orig:.3f}")
+            e = next((e for e in self.sub_edits if e.src == sid and e.orig is not None and round(e.orig, 3) == orig), None)
+            cur = (e.start, e.end, e.text) if e else (a, b, text)
+            return sid, e, cur, (a, b, text)
+        e = next((e for e in self.sub_edits if e.id == ref and e.orig is None), None)
+        if e is None:
+            raise EditError(f"no subtitle line {ref!r} (refs look like s1@1192.750 or t3)")
+        return e.src, e, (e.start, e.end, e.text), None
+
+    def edit_sub(self, ref, load_srt, text=None, start=None, end=None):
+        """Change a line's text and/or source start/end. Returns the line's ref."""
+        sid, e, cur, orig = self._sub_target(ref, load_srt)
+        a = cur[0] if start is None else parse_t(start)
+        b = cur[1] if end is None else parse_t(end)
+        t = cur[2] if text is None else str(text).strip()
+        if b - a < 0.05:
+            raise EditError("a subtitle line must end after it starts")
+        if not t:
+            raise EditError("empty text: use sub-delete to remove a line")
+        with self.edit("edit subtitle"):
+            if e is None:
+                e = SubEdit(id=self.new_id("t"), src=sid, orig=orig[0], start=a, end=b, text=t)
+                self.sub_edits.append(e)
+            else:
+                e.start, e.end, e.text, e.deleted = a, b, t, False
+            if orig is not None and (round(a, 3), round(b, 3), t) == (round(orig[0], 3), round(orig[1], 3), orig[2]):
+                self.sub_edits.remove(e)       # back to the original: no edit needed
+        return ref
+
+    def delete_sub(self, ref, load_srt):
+        sid, e, cur, orig = self._sub_target(ref, load_srt)
+        with self.edit("delete subtitle"):
+            if orig is None:
+                self.sub_edits.remove(e)
+            elif e is None:
+                self.sub_edits.append(SubEdit(id=self.new_id("t"), src=sid, orig=orig[0], start=orig[0], end=orig[1],
+                                              text=orig[2], deleted=True))
+            else:
+                e.deleted = True
+
+    def restore_sub(self, ref, load_srt):
+        """Undo all project edits to an original .srt line (it comes back as the .srt has it)."""
+        sid, e, cur, orig = self._sub_target(ref, load_srt)
+        if orig is None:
+            raise EditError(f"{ref} was added in the editor; delete it instead")
+        if e is not None:
+            with self.edit("restore subtitle"):
+                self.sub_edits.remove(e)
+
+    def add_sub(self, sid, start, end, text):
+        if sid not in self.sources:
+            raise EditError(f"no source {sid!r}")
+        a, b = parse_t(start), parse_t(end)
+        if b - a < 0.05 or not str(text).strip():
+            raise EditError("a subtitle line needs text and must end after it starts")
+        with self.edit("add subtitle"):
+            e = SubEdit(id=self.new_id("t"), src=sid, orig=None, start=a, end=b, text=str(text).strip())
+            self.sub_edits.append(e)
+        return e
+
+    def add_sub_at(self, t, dur, text, load_srt):
+        """Add a line at timeline time t (lands in the recording under the playhead)."""
+        hit = self.to_source(parse_t(t))
+        if not hit:
+            raise EditError("no clip at that time")
+        sid, st = hit
+        return self.add_sub(sid, st, st + parse_t(dur), text)
+
+    def replace_in_subs(self, find, repl, load_srt, sid=None, regex=False, case=False):
+        """Fix a word everywhere (e.g. Whisper's 'Cubamaki' -> 'Kuwemaki'). Returns how many lines changed."""
+        import re as _re
+        flags = 0 if case else _re.I
+        pat = _re.compile(find if regex else _re.escape(find), flags)
+        n = 0
+        with self.edit("replace in subtitles"):
+            for s in ([sid] if sid else list(self.sources)):
+                for a, b, text, ref, state in self.source_cues(s, load_srt):
+                    new = pat.sub(repl, text)
+                    if new != text:
+                        self.edit_sub(ref, load_srt, text=new)
+                        n += 1
+                self._cue_cache.clear()
+        return n
 
     # ------------------------------------------------------------ summary (for the CLI / Claude)
     def summary(self):
@@ -657,6 +809,7 @@ class Project:
             "overlays": [{k: v for k, v in asdict(o).items() if k not in ("box_color",)} for o in self.overlays],
             "music": [asdict(a) for a in self.music],
             "markers": [asdict(m) for m in self.markers],
+            "subtitle_edits": len(self.sub_edits),
         }
 
 

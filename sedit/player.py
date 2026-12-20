@@ -231,11 +231,8 @@ class Player(QOpenGLWidget):
         hit = self.project.to_source(t)
         if not hit:
             return []
-        src = self.project.sources.get(hit[0])
-        if not src or not src.srt:
-            return []
-        st = hit[1]
-        return [text for a, b, text in self.load_srt(src.srt) if a <= st < b][-2:]
+        st = hit[1]       # this project's subtitle edits applied, same as the export
+        return [text for a, b, text, _ref, _st in self.project.source_cues(hit[0], self.load_srt) if a <= st < b][-2:]
 
     @staticmethod
     def _wrap(text, fm, maxw):

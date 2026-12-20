@@ -92,7 +92,28 @@ def test_transcript_and_subs(ctx):
     t = run(ctx, "transcript s1 --grep copilot")
     assert "COPILOT: two lines" in t and "hello" not in t
     run(ctx, "add-clip s1 2.5 5")
-    assert "0:00:00.500 - 0:00:02.000  COPILOT: two lines" in run(ctx, "subs")
+    assert "0:00:00.500 - 0:00:02.000  [s1@3.000] COPILOT: two lines" in run(ctx, "subs")
+
+
+def test_sub_commands(ctx):
+    run(ctx, "add-clip s1 0 6")
+    first = run(ctx, "subs").splitlines()[0]
+    ref = first.split("[")[1].split("]")[0]
+    run(ctx, f"sub-edit {ref} --text 'fixed line'")
+    assert f"[{ref}*] fixed line" in run(ctx, "subs")
+    assert f"[{ref}*] fixed line" in run(ctx, "transcript s1")
+    run(ctx, "sub-add 4.5 1 'added by hand'")
+    assert "+] added by hand" in run(ctx, "subs")
+    assert "changed" in run(ctx, "sub-replace 'by hand' 'in the editor'")
+    run(ctx, f"sub-delete {ref}")
+    assert "fixed line" not in run(ctx, "subs")
+    assert "DELETED" in run(ctx, "subs --deleted")
+    run(ctx, f"sub-restore {ref}")
+    assert "fixed line" not in run(ctx, "subs") and f"[{ref}] " in run(ctx, "subs")
+    run(ctx, "undo")
+    assert f"[{ref}]" not in run(ctx, "subs")          # undo brings the delete back
+    with pytest.raises(EditError):
+        run(ctx, "sub-edit s1@0.123 --text x")
 
 
 def test_events_and_clipper(ctx, tmp_path, monkeypatch):

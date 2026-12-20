@@ -178,8 +178,23 @@ def build_parser():
     cmd("state", "Show the whole project: sources, clips, overlays, music, markers, playhead.").add_argument("--json", action="store_true")
     x = cmd("transcript", "Subtitle cues of a SOURCE recording, in source time (speech + COPILOT lines).")
     x.add_argument("src"); x.add_argument("--from", dest="frm", default="0"); x.add_argument("--to"); x.add_argument("--grep")
-    x = cmd("subs", "Subtitles as they fall on the timeline (timeline time).")
-    x.add_argument("--from", dest="frm", default="0"); x.add_argument("--to")
+    x = cmd("subs", "Subtitles as they fall on the timeline (timeline time), with this project's edits. "
+            "Each line shows its [ref] for the sub-* commands.")
+    x.add_argument("--from", dest="frm", default="0"); x.add_argument("--to"); x.add_argument("--grep")
+    x.add_argument("--deleted", action="store_true", help="also list lines deleted in this project")
+    x = cmd("sub-edit", "Change a subtitle line (stored in the project; the .srt is never changed). "
+            "REF from 'subs'/'transcript', e.g. s1@1192.750 or t3. --start/--end are SOURCE times.")
+    x.add_argument("ref"); x.add_argument("--text"); x.add_argument("--start"); x.add_argument("--end")
+    x = cmd("sub-delete", "Remove subtitle lines from this project.")
+    x.add_argument("refs", nargs="+")
+    x = cmd("sub-restore", "Drop this project's edits to .srt lines (back to what the .srt says).")
+    x.add_argument("refs", nargs="+")
+    x = cmd("sub-add", "Add a subtitle line at timeline time T lasting DUR seconds (lands in the recording under T).")
+    x.add_argument("t"); x.add_argument("dur"); x.add_argument("text")
+    x = cmd("sub-replace", "Replace text in every subtitle line (one undo step), e.g. a name Whisper misheard. "
+            "Case-insensitive unless --case.")
+    x.add_argument("find"); x.add_argument("replace"); x.add_argument("--src", help="only this recording")
+    x.add_argument("--regex", action="store_true"); x.add_argument("--case", action="store_true")
     x = cmd("events", "Elite Dangerous journal events during a SOURCE recording (source time).")
     x.add_argument("src"); x.add_argument("--from", dest="frm", default="0"); x.add_argument("--to"); x.add_argument("--all", action="store_true")
     x = cmd("markers-clipper", "Clipper 'clip that' markers inside a SOURCE recording (source time).")
@@ -273,12 +288,42 @@ def dispatch(ctx, argv, stdin=""):
             raise EditError(f"{a.src} has no .srt sidecar (run stream_subs.py on the recording first)")
         frm, to = parse_t(a.frm), parse_t(a.to) if a.to else 1e12
         rx = re.compile(a.grep, re.I) if a.grep else None
-        return "\n".join(f"{ft(x)} - {ft(y)}  {t}" for x, y, t in media.load_srt(path)
+        if s:   # in the project: show its edits and the refs the sub-* commands take
+            rows = [(x, y, t, ref, st) for x, y, t, ref, st in p.source_cues(s.id, media.load_srt)]
+        else:
+            rows = [(x, y, t, None, "") for x, y, t in media.load_srt(path)]
+        return "\n".join(f"{ft(x)} - {ft(y)}  " + (f"[{ref}{'*' if st else ''}] " if ref else "") + t
+                         for x, y, t, ref, st in rows
                          if y >= frm and x <= to and (not rx or rx.search(t))) or "(no cues)"
     if c == "subs":
         frm, to = parse_t(a.frm), parse_t(a.to) if a.to else 1e12
-        return "\n".join(f"{ft(x)} - {ft(y)}  {t}" for x, y, t in p.timeline_subs(media.load_srt)
-                         if y >= frm and x <= to) or "(no subtitles on the timeline)"
+        rx = re.compile(a.grep, re.I) if a.grep else None
+        mark = {"": "", "edited": "*", "added": "+", "deleted": " DELETED"}
+        return "\n".join(f"{ft(x)} - {ft(y)}  [{ref}{mark[st]}] {t}"
+                          for x, y, t, _src, ref, st, _off in p.timeline_cues(media.load_srt, a.deleted)
+                          if y >= frm and x <= to and (not rx or rx.search(t))) \
+            or "(no subtitles on the timeline)"
+    if c == "sub-edit":
+        if a.text is None and a.start is None and a.end is None:
+            raise EditError("give --text, --start and/or --end")
+        ref = p.edit_sub(a.ref, media.load_srt, text=a.text, start=a.start, end=a.end)
+        return f"edited {ref}"
+    if c == "sub-delete":
+        with p.edit("delete subtitles"):
+            for r in a.refs:
+                p.delete_sub(r, media.load_srt)
+        return f"deleted {len(a.refs)} line(s)"
+    if c == "sub-restore":
+        with p.edit("restore subtitles"):
+            for r in a.refs:
+                p.restore_sub(r, media.load_srt)
+        return f"restored {len(a.refs)} line(s) from the .srt"
+    if c == "sub-add":
+        e = p.add_sub_at(a.t, a.dur, a.text, media.load_srt)
+        return f"added {e.id} ({e.src} {ft(e.start)} - {ft(e.end)})"
+    if c == "sub-replace":
+        n = p.replace_in_subs(a.find, a.replace, media.load_srt, sid=a.src, regex=a.regex, case=a.case)
+        return f"changed {n} line(s)"
     if c == "events":
         path = src_path(a.src)
         ev = journal_events(path, parse_t(a.frm), None, a.all)

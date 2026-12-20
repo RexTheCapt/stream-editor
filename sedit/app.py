@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDockWidget, QFileDialog, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollBar, QSplitter,
                                QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
@@ -21,6 +21,7 @@ from .inspector import Inspector
 from .model import EditError, Marker, Project, fmt_t
 from .player import Player
 from .server import CommandServer
+from .sub_dialog import SubDialog
 from .timeline import Timeline
 
 OBS_DIR = Path.home() / "storage/Videos/OBS"
@@ -224,14 +225,33 @@ class MainWindow(QMainWindow):
         self.tr_follow.setToolTip("Highlight the line at the playhead and keep it in view")
         th.addWidget(self.tr_label, 1)
         th.addWidget(self.tr_follow)
+        sr = QHBoxLayout()
+        sr.setSpacing(2)
+        self._tr_buttons = []
+        for label, tip, fn in (("+", "Add a subtitle line at the playhead", self._sub_add),
+                               ("A→B", "Replace a word in every subtitle line (e.g. a name Whisper misheard)",
+                                self._sub_replace)):
+            b = QToolButton()
+            b.setText(label)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            self._tr_buttons.append(b)
         self.tr_search = QLineEdit()
         self.tr_search.setPlaceholderText("Search transcript…")
         self.tr_search.textChanged.connect(self._fill_transcript)
         self.tr_list = QListWidget()
         self.tr_list.setWordWrap(True)
+        self.tr_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.tr_list.itemDoubleClicked.connect(self._jump_item)
+        self.tr_list.setToolTip("Double-click: jump there · F2: edit line · Del: remove line · right-click for more.\n"
+                                "Edits are kept in this project; the recording's .srt is never changed.")
+        self.tr_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tr_list.customContextMenuRequested.connect(self._sub_menu)
         tv.addLayout(th)
-        tv.addWidget(self.tr_search)
+        sr.addWidget(self.tr_search, 1)
+        for b in self._tr_buttons:
+            sr.addWidget(b)
+        tv.addLayout(sr)
         tv.addWidget(self.tr_list, 1)
         self._tr_cues, self._tr_items, self._tr_cur = [], {}, None
         tabs.addTab(tw, "Transcript")
@@ -322,8 +342,7 @@ class MainWindow(QMainWindow):
             self._build_media(a.path, 1, thumbs=False)
 
     def _on_edit(self, label):
-        if self.player.mode == "timeline":
-            self._fill_transcript()           # clip times changed: remap the subtitles
+        self._fill_transcript()               # clip times or subtitle edits changed: rebuild the list
         self.timeline.update()
         self.player.refresh()
         self.inspector.refresh()
@@ -491,6 +510,14 @@ class MainWindow(QMainWindow):
         self.msg("waveforms/thumbnails ready")
 
     def _fill_transcript(self):
+        if hasattr(self, "tr_list"):
+            keep = (self.tr_list.verticalScrollBar().value(), self.tr_list.currentRow())
+            self._fill_transcript_rows()
+            self.tr_list.verticalScrollBar().setValue(keep[0])
+            if 0 <= keep[1] < self.tr_list.count():
+                self.tr_list.setCurrentRow(keep[1])
+
+    def _fill_transcript_rows(self):
         """Timeline mode: the subtitles as they fall on the edit, in timeline time. Source viewer: the
         recording's own transcript, in source time. The line at the playhead is highlighted (see _follow)."""
         if not hasattr(self, "tr_list"):
@@ -500,32 +527,48 @@ class MainWindow(QMainWindow):
         q = self.tr_search.text().strip().lower()
         if self.player.mode == "timeline":
             self._tr_kind, sid = "timeline", None
-            self._tr_cues = self.project.timeline_subs(media.load_srt)
-            self.tr_label.setText("Timeline (follows the edit)")
+            rows = self.project.timeline_cues(media.load_srt, include_deleted=True)
+            self.tr_label.setText("Timeline")
+            self.tr_label.setToolTip("Subtitles as they fall on the edit, in timeline time")
             empty = "(no subtitles on the timeline: the clips' recordings have no .srt)" if self.project.clips \
                 else "(the timeline is empty)"
         else:
             sid = self.player.source_id or self.source_sel
             s = self.project.sources.get(sid)
             self._tr_kind = "source"
-            self._tr_cues = media.load_srt(s.srt) if s and s.srt else []
-            self.tr_label.setText(f"Source {sid} ({Path(s.path).name})" if s else "Source")
+            rows = [(a, b, t, sid, ref, st, 0.0)
+                    for a, b, t, ref, st in self.project.source_cues(sid, media.load_srt, include_deleted=True)] \
+                if s else []
+            self.tr_label.setText(f"Source {sid}" if s else "Source")
+            self.tr_label.setToolTip(Path(s.path).name if s else "")
             empty = "(no .srt next to this recording: run stream_subs.py on it)"
-        if not self._tr_cues:
+        self._tr_cues = [r[:3] for r in rows]
+        if not rows:
             self.tr_list.addItem(empty)
             return
-        for i, (a, b, text) in enumerate(self._tr_cues):
+        for i, (a, b, text, src, ref, state, off) in enumerate(rows):
             if q and q not in text.lower():
                 continue
-            it = QListWidgetItem(f"{fmt_t(a, ms=False)}  {text}")
+            mark = {"edited": " ✎", "added": " +"}.get(state, "")
+            it = QListWidgetItem(f"{fmt_t(a, ms=False)}{mark}  {text}")
             it.setData(Qt.ItemDataRole.UserRole, (self._tr_kind, sid, a))
-            if text.startswith("COPILOT:"):
+            it.setData(Qt.ItemDataRole.UserRole + 1, {"ref": ref, "src": src, "off": off, "state": state,
+                                                      "start": a, "end": b, "text": text})
+            if state == "deleted":
+                f = it.font()
+                f.setStrikeOut(True)
+                it.setFont(f)
+                it.setForeground(QColor("#6b7380"))
+                it.setToolTip("Removed in this project (right-click → Restore)")
+            elif text.startswith("COPILOT:"):
                 it.setForeground(QColor(render.ORANGE))
+            if state in ("edited", "added"):
+                it.setToolTip("Changed in this project" if state == "edited" else "Added in this project")
             self.tr_list.addItem(it)
             self._tr_items[i] = it
-        self._follow(self.player.position(), force=True)
+        self._follow(self.player.position(), force=True, scroll=False)
 
-    def _follow(self, t, force=False):
+    def _follow(self, t, force=False, scroll=True):
         """Keep the transcript at the playhead: the last line that started is highlighted (bright while it is
         being spoken, dim in the pause after it) and, with Follow on, scrolled to the centre."""
         if not self._tr_cues:
@@ -545,10 +588,122 @@ class MainWindow(QMainWindow):
         if it is not None:
             it.setBackground(QColor("#2d4a6e") if speaking else QColor("#222c38"))
             self._tr_cur = (list(self._tr_items.keys())[list(self._tr_items.values()).index(it)], speaking)
-            if self.tr_follow.isChecked():
+            if self.tr_follow.isChecked() and scroll:
                 self.tr_list.scrollToItem(it, QListWidget.ScrollHint.PositionAtCenter)
-        elif self.tr_follow.isChecked() and i is None:
+        elif self.tr_follow.isChecked() and scroll and i is None:
             self.tr_list.scrollToTop()
+
+    # ------------------------------------------------------------ transcript editing (kept in the project)
+    def _sub_data(self, it=None):
+        it = it or self.tr_list.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole + 1) if it else None
+
+    def _sub_run(self, fn, *args, **kw):
+        try:
+            fn(*args, **kw)
+        except EditError as ex:
+            self.msg(str(ex))
+            return False
+        return True
+
+    def _sub_edit(self, it=None):
+        d = self._sub_data(it)
+        if not d or d["state"] == "deleted":
+            return
+        dlg = SubDialog(self, "Edit subtitle line", d["text"], d["start"], d["end"], self.player.position())
+        if dlg.exec() and dlg.result_values:
+            text, a, b = dlg.result_values
+            if self._sub_run(self.project.edit_sub, d["ref"], media.load_srt, text=text,
+                             start=a - d["off"], end=b - d["off"]):
+                self.msg(f"subtitle edited ({d['ref']})")
+
+    def _sub_delete(self):
+        items = [i for i in self.tr_list.selectedItems() if self._sub_data(i)]
+        live = [self._sub_data(i)["ref"] for i in items if self._sub_data(i)["state"] != "deleted"]
+        if not live:
+            return
+        def go():
+            with self.project.edit("delete subtitles"):
+                for r in live:
+                    self.project.delete_sub(r, media.load_srt)
+        if self._sub_run(go):
+            self.msg(f"removed {len(live)} subtitle line(s) (Ctrl+Z to undo)")
+
+    def _sub_restore(self):
+        refs = [self._sub_data(i)["ref"] for i in self.tr_list.selectedItems()
+                if self._sub_data(i) and self._sub_data(i)["state"] in ("edited", "deleted")]
+        if not refs:
+            return
+        def go():
+            with self.project.edit("restore subtitles"):
+                for r in refs:
+                    self.project.restore_sub(r, media.load_srt)
+        if self._sub_run(go):
+            self.msg(f"restored {len(refs)} line(s) from the .srt")
+
+    def _sub_set_edge(self, edge):
+        d = self._sub_data()
+        if not d or d["state"] == "deleted":
+            return
+        t = self.player.position() - d["off"]
+        if self._tr_kind == "timeline":
+            hit = self.project.to_source(self.player.position())
+            if not hit or hit[0] != d["src"]:
+                self.msg("the playhead isn't on the same recording as that line")
+                return
+            t = hit[1]
+        self._sub_run(self.project.edit_sub, d["ref"], media.load_srt, **{edge: t})
+
+    def _sub_add(self):
+        t = self.player.position()
+        if self._tr_kind == "timeline":
+            hit = self.project.to_source(t)
+            if not hit:
+                self.msg("put the playhead on a clip to add a subtitle line there")
+                return
+            sid, off = hit[0], t - hit[1]
+        else:
+            sid, off = self.player.source_id, 0.0
+            if not sid:
+                return
+        dlg = SubDialog(self, "Add subtitle line", "", t, t + 2.0, t)
+        if dlg.exec() and dlg.result_values:
+            text, a, b = dlg.result_values
+            if self._sub_run(self.project.add_sub, sid, a - off, b - off, text):
+                self.msg("subtitle line added")
+
+    def _sub_replace(self):
+        find, ok = QInputDialog.getText(self, "Replace in subtitles", "Find (case-insensitive):",
+                                        text=self.tr_search.text())
+        if not ok or not find.strip():
+            return
+        repl, ok = QInputDialog.getText(self, "Replace in subtitles", f"Replace “{find}” with:")
+        if not ok:
+            return
+        n = [0]
+        if self._sub_run(lambda: n.__setitem__(0, self.project.replace_in_subs(find, repl, media.load_srt))):
+            self.msg(f"changed {n[0]} subtitle line(s) in all recordings (Ctrl+Z to undo)")
+
+    def _sub_menu(self, pos):
+        it = self.tr_list.itemAt(pos)
+        d = self._sub_data(it)
+        m = QMenu(self)
+        if d:
+            if not it.isSelected():
+                self.tr_list.setCurrentItem(it)
+            live = d["state"] != "deleted"
+            m.addAction("Jump here", lambda: self._jump_item(it))
+            a = m.addAction("Edit line…\tF2", lambda: self._sub_edit(it)); a.setEnabled(live)
+            a = m.addAction("Start at playhead", lambda: self._sub_set_edge("start")); a.setEnabled(live)
+            a = m.addAction("End at playhead", lambda: self._sub_set_edge("end")); a.setEnabled(live)
+            m.addSeparator()
+            a = m.addAction("Remove line\tDel", self._sub_delete); a.setEnabled(live)
+            a = m.addAction("Restore original (from .srt)", self._sub_restore)
+            a.setEnabled(d["state"] in ("edited", "deleted"))
+            m.addSeparator()
+        m.addAction("Add line at playhead…", self._sub_add)
+        m.addAction("Replace in all lines…", self._sub_replace)
+        m.exec(self.tr_list.viewport().mapToGlobal(pos))
 
     def _load_moments(self, sid):
         s = self.project.sources.get(sid)
@@ -784,6 +939,9 @@ class MainWindow(QMainWindow):
         if ctrl:
             return False
         K = Qt.Key
+        if fw is self.tr_list and k in (K.Key_F2, K.Key_Delete, K.Key_Backspace):
+            self._sub_edit() if k == K.Key_F2 else self._sub_delete()
+            return True
         acts = {
             K.Key_Space: self.player.toggle_play,
             K.Key_K: lambda: self.player.play(False),

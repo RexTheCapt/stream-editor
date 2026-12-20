@@ -31,6 +31,11 @@ stack, so the user can Ctrl+Z it.
   contains the mic: do not add the mic tracks on top unless asked (that doubles the voice). Never bring in
   Soundalerts or Spotify for YouTube exports (copyright).
 - Subtitles are soft (sidecar + selectable track). Never burn subtitles into the video.
+- Fixing subtitles: `sedit subs` / `sedit transcript s1` show each line's [ref] (`*` edited, `+` added).
+  Use `sedit sub-edit REF --text ...` (`--start/--end` are SOURCE times), `sub-delete`, `sub-restore`,
+  `sub-add T DUR TEXT` (timeline time) and `sub-replace FIND REPLACE` for a word misheard everywhere
+  (ED names like systems, stations and ships are often wrong). Edits live in the project; the .srt is
+  never changed. Don't reword what the user said: fix mishearings, spelling and names only.
 - Elite Dangerous journal times are UTC and recordings are named in local time; `sedit events` already
   converts. An `UnderAttack` event doesn't say who attacked: don't name a player as the attacker.
 - When cutting highlights, start a clip a beat before the line or action and end it after the reaction.

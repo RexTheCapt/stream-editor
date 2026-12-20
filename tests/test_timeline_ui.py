@@ -75,3 +75,32 @@ def test_ruler_click_and_drag_seek(widget):
     QTest.mouseRelease(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at(w, 12, "ruler"))
     assert abs(seeks[-1] - 12) < 0.1
     assert w.selected == []        # the ruler never changes the selection
+
+
+def test_preview_shows_edited_subtitles(app, tmp_path):
+    from sedit import media
+    from sedit.player import Player
+    srt = tmp_path / "r.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:03,000\nhello Cubamaki\n\n")
+    p = Project()
+    p.add_source({"path": str(tmp_path / "r.mkv"), "duration": 10.0, "width": 1920, "height": 1080, "fps": 60.0,
+                  "audio": [], "srt": str(srt)})
+    p.add_clip("s1", 0, 10)
+    pl = Player.__new__(Player)          # only the subtitle lookup, no mpv
+    pl.project, pl.load_srt = p, media.load_srt
+    assert pl._subs_now(2) == ["hello Cubamaki"]
+    p.replace_in_subs("Cubamaki", "Kuwemaki", media.load_srt)
+    assert pl._subs_now(2) == ["hello Kuwemaki"]
+
+
+def test_sub_dialog_values(app):
+    from sedit.sub_dialog import SubDialog
+    d = SubDialog(None, "Edit", "old", 10.0, 12.0, 30.0)
+    d.text.setPlainText("  new\ntext ")
+    d.end.setText("0:00:13.5")
+    d._ok()
+    assert d.result_values == ("new text", 10.0, 13.5)
+    d2 = SubDialog(None, "Edit", "x", 10.0, 12.0, 30.0)
+    d2.end.setText("9")              # ends before it starts: refused, dialog stays open
+    d2._ok()
+    assert d2.result_values is None
