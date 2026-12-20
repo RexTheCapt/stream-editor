@@ -125,3 +125,8 @@ def test_frame(ctx, tmp_path, monkeypatch):
     path = out.split()[0]
     assert path.endswith(".jpg") and (tmp_path / "frames").exists()
     assert "source time 0:00:01.500" in out
+
+
+def test_batch_e_args(ctx):
+    out = run(ctx, "batch -e 'add-clip s1 0 2' -e 'marker 1 X'")
+    assert out.count("added") == 2

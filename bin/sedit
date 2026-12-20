@@ -1,0 +1,65 @@
+#!/home/user/storage/apps/stream-editor/.venv/bin/python
+"""sedit: control the running stream editor (or a project file with --project).
+
+  sedit state                      what is on the timeline
+  sedit help                       every command
+  sedit --project p.sedit.json …   edit a saved project without the editor running
+"""
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP))
+
+
+def socket_path():
+    return os.environ.get("SEDIT_SOCKET") or str(Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "stream-editor.sock")
+
+
+def main():
+    argv = sys.argv[1:]
+    stdin = ""
+    if argv[:1] == ["batch"] and not sys.stdin.isatty():
+        stdin = sys.stdin.read()
+    if argv[:1] == ["--project"]:
+        if len(argv) < 3:
+            sys.exit("usage: sedit --project FILE COMMAND …")
+        from sedit.commands import dispatch
+        from sedit.model import EditError, Project
+        p = Project.load(argv[1])
+
+        class Ctx:
+            project = p
+        try:
+            out = dispatch(Ctx, argv[2:], stdin)
+        except EditError as ex:
+            print(ex, file=sys.stderr)
+            sys.exit(1)
+        if p.dirty:
+            p.save()
+        print(out if isinstance(out, str) else json.dumps(out, indent=1))
+        return
+    if not argv:
+        argv = ["help"]
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(socket_path())
+    except OSError:
+        sys.exit("the stream editor is not running (start it with `stream-editor`, or use --project FILE)")
+    s.sendall(json.dumps({"argv": argv, "stdin": stdin, "cwd": os.getcwd()}).encode() + b"\n")
+    buf = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    resp = json.loads(buf.decode() or '{"ok": false, "out": "no reply"}')
+    (print if resp["ok"] else lambda x: print(x, file=sys.stderr))(resp["out"])
+    sys.exit(0 if resp["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()

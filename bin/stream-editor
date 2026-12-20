@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stream editor launcher. Args: [project.sedit.json | recording.mkv | ed-longform edl.json]
+APP="$(dirname "$(readlink -f "$0")")/.."
+export PATH="$APP/bin:$PATH"
+PYTHONPATH="$APP${PYTHONPATH:+:$PYTHONPATH}" exec "$APP/.venv/bin/python" -m sedit.app "$@"

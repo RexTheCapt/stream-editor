@@ -233,8 +233,10 @@ def build_parser():
     x = cmd("export", "Start exporting the timeline (runs in the editor's background).")
     x.add_argument("path", nargs="?")
     cmd("export-status", "Progress of the running/last export.")
+    cmd("screenshot", "Save a PNG of the editor window (viewer with overlays, timeline, panels) you can Read.")
     cmd("save", "Save the project.").add_argument("path", nargs="?")
-    cmd("batch", "Run several commands as ONE undo step. stdin: one sedit command per line (without 'sedit').")
+    x = cmd("batch", "Run several commands as ONE undo step: -e 'cmd' repeated, or one command per line on stdin.")
+    x.add_argument("-e", dest="lines", action="append", default=[], help="a command, e.g. -e 'split 12' -e 'delete c3'")
     return P
 
 
@@ -362,7 +364,8 @@ def dispatch(ctx, argv, stdin=""):
         return f"undid {p.undo() or 'nothing'}"
     if c == "redo":
         return f"redid {p.redo() or 'nothing'}"
-    if c in ("seek", "playhead", "select", "play", "pause", "export", "export-status") and not hasattr(ctx, "seek"):
+    if c in ("seek", "playhead", "select", "play", "pause", "export", "export-status", "screenshot") \
+            and not hasattr(ctx, "seek"):
         raise EditError("this needs the running editor")
     if c == "seek":
         ctx.seek(parse_t(a.t))
@@ -396,13 +399,16 @@ def dispatch(ctx, argv, stdin=""):
         return ctx.export_start(a.path)
     if c == "export-status":
         return ctx.export_status()
+    if c == "screenshot":
+        FRAME_DIR.mkdir(parents=True, exist_ok=True)
+        return ctx.screenshot(str(FRAME_DIR / "editor.png"))
     if c == "save":
         if hasattr(ctx, "save"):
             return ctx.save(a.path)
         p.save(a.path)
         return f"saved {p.path}"
     if c == "batch":
-        lines = [l for l in stdin.splitlines() if l.strip() and not l.strip().startswith("#")]
+        lines = a.lines + [l for l in stdin.splitlines() if l.strip() and not l.strip().startswith("#")]
         out = []
         with p.edit("batch"):
             for line in lines:
