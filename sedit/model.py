@@ -363,6 +363,22 @@ class Project:
         return p
 
     # ------------------------------------------------------------ sources
+    def refresh_subtitle_files(self, find_srt):
+        """Look again for each recording's .srt, e.g. after stream_subs.py was run on a recording that was
+        added without one (or the .srt was removed). Not an undoable edit. Returns the changed source ids."""
+        changed = []
+        for s in self.sources.values():
+            if s.srt and Path(s.srt).exists():
+                continue
+            new = find_srt(s.path)
+            if new != s.srt:
+                s.srt = new
+                changed.append(s.id)
+        if changed:
+            self.dirty = True
+            self._notify("subtitle files changed")
+        return changed
+
     def add_source(self, info: dict):
         """info as returned by media.probe(); returns the Source (reuses one with the same path)."""
         for s in self.sources.values():

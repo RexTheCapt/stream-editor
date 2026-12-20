@@ -146,6 +146,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
         self.autosave_timer = QTimer(self, interval=60000, timeout=self.autosave)
         self.autosave_timer.start()
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.ui_timer = QTimer(self, interval=200, timeout=self._sync_scroll)
         self.ui_timer.start()
 
@@ -331,6 +332,7 @@ class MainWindow(QMainWindow):
         p.listeners.append(self._on_edit)
         self.timeline.set_project(p)
         self.inspector.set_project(p)
+        p.refresh_subtitle_files(media.find_srt)            # .srt files made since the project was saved
         self.player.set_project(p, media.load_srt)
         self.player.show_timeline()
         self.timeline.set_playhead(self.player.position())   # saved playhead
@@ -342,6 +344,14 @@ class MainWindow(QMainWindow):
             self._build_media(s.path, len(s.audio))
         for a in p.music:
             self._build_media(a.path, 1, thumbs=False)
+
+    def _app_state(self, state):
+        """Back in the editor (e.g. after running stream_subs.py in a terminal): pick up new .srt files."""
+        if state == Qt.ApplicationState.ApplicationActive:
+            changed = self.project.refresh_subtitle_files(media.find_srt)
+            if changed:
+                self.reload_sources(keep=True)
+                self.msg("subtitles found for " + ", ".join(changed))
 
     def _on_edit(self, label):
         self._fill_transcript()               # clip times or subtitle edits changed: rebuild the list

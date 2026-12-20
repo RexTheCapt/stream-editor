@@ -93,3 +93,23 @@ def test_bad_refs_and_values():
         p.edit_sub("s1@1.000", load, start=3)                     # would end before it starts
     with pytest.raises(EditError):
         p.edit_sub("s1@1.000", load, text="  ")
+
+
+def test_srt_made_after_the_recording_was_added(tmp_path):
+    from sedit import media
+    rec = tmp_path / "r.mkv"
+    p = Project()
+    p.add_source({"path": str(rec), "duration": 10.0, "width": 1920, "height": 1080, "fps": 60.0,
+                  "audio": [], "srt": None})
+    p.add_clip("s1", 0, 10)
+    assert p.refresh_subtitle_files(media.find_srt) == []
+    assert p.timeline_subs(media.load_srt) == []
+    seen = []
+    p.listeners.append(seen.append)
+    rec.with_suffix(".srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nlater\n\n")   # stream_subs.py ran
+    assert p.refresh_subtitle_files(media.find_srt) == ["s1"]
+    assert p.timeline_subs(media.load_srt) == [(1.0, 2.0, "later")]
+    assert seen == ["subtitle files changed"] and p.dirty
+    rec.with_suffix(".srt").unlink()                                                    # and removed again
+    assert p.refresh_subtitle_files(media.find_srt) == ["s1"]
+    assert p.timeline_subs(media.load_srt) == []
