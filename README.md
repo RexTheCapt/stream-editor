@@ -8,10 +8,14 @@ stream-editor [project.sedit.json | recording.mkv | ed-longform edl.json]
 
 ## Editing
 - **Recordings** (left): double-click to open in the source viewer. Mark **I**/**O**, then **E** to
-  append or **Shift+E** to insert at the timeline playhead. *Transcript* shows the recording's `.srt`
-  (from `stream_subs.py`, copilot lines in orange). *Moments* shows clipper "clip that" markers (★) and
-  Elite Dangerous journal events. Double-click any line to jump there.
-- **Timeline**: the video lane is magnetic (clips sit end to end). Drag a clip to reorder it, drag an edge to
+  append or **Shift+E** to insert at the timeline playhead. *Transcript* follows whichever view is showing:
+  on the timeline it lists the subtitles as they fall on the edit (timeline times, updated after every
+  edit); in the source viewer, the recording's own `.srt` (from `stream_subs.py`). Copilot lines are orange.
+  The line at the playhead is highlighted and kept in view (untick *Follow* to scroll freely). *Moments* shows
+  clipper "clip that" markers (★) and Elite Dangerous journal events. Double-click any line to jump there.
+- **Timeline**: click or drag on the ruler (the time scale along the top) to move the playhead. Clicks in the
+  lanes only select clips, overlays and audio, so selecting never moves the current time.
+  The video lane is magnetic (clips sit end to end). Drag a clip to reorder it, drag an edge to
   trim or extend it (up to the length of the recording), **S** splits at the playhead, **Del** deletes and closes the gap.
   Overlays (text/images) and the Music/SFX lane are free-positioned. Edits snap to clip edges, markers
   and the playhead.

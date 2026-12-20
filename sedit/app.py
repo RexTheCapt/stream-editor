@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPalette
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QDockWidget, QFileDialog, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDockWidget, QFileDialog, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollBar, QSplitter,
                                QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
             b.setVisible(on)
         self.mode_btn.setText("Source viewer" if on else "Timeline")
         self.mode_btn.setChecked(on)
+        self._fill_transcript()               # the transcript follows whichever view is showing
 
     def _left_dock(self):
         w = QWidget()
@@ -215,14 +216,24 @@ class MainWindow(QMainWindow):
         tw = QWidget()
         tv = QVBoxLayout(tw)
         tv.setContentsMargins(0, 0, 0, 0)
+        th = QHBoxLayout()
+        self.tr_label = QLabel("")
+        self.tr_label.setStyleSheet("color:#8a94a3")
+        self.tr_follow = QCheckBox("Follow")
+        self.tr_follow.setChecked(True)
+        self.tr_follow.setToolTip("Highlight the line at the playhead and keep it in view")
+        th.addWidget(self.tr_label, 1)
+        th.addWidget(self.tr_follow)
         self.tr_search = QLineEdit()
         self.tr_search.setPlaceholderText("Search transcript…")
         self.tr_search.textChanged.connect(self._fill_transcript)
         self.tr_list = QListWidget()
         self.tr_list.setWordWrap(True)
         self.tr_list.itemDoubleClicked.connect(self._jump_item)
+        tv.addLayout(th)
         tv.addWidget(self.tr_search)
         tv.addWidget(self.tr_list, 1)
+        self._tr_cues, self._tr_items, self._tr_cur = [], {}, None
         tabs.addTab(tw, "Transcript")
         mw = QWidget()
         mv = QVBoxLayout(mw)
@@ -311,6 +322,8 @@ class MainWindow(QMainWindow):
             self._build_media(a.path, 1, thumbs=False)
 
     def _on_edit(self, label):
+        if self.player.mode == "timeline":
+            self._fill_transcript()           # clip times changed: remap the subtitles
         self.timeline.update()
         self.player.refresh()
         self.inspector.refresh()
@@ -452,10 +465,11 @@ class MainWindow(QMainWindow):
         self.timeline._fix_height()
 
     def select_source(self, sid):
-        if sid == self.source_sel and self.tr_list.count():
+        if sid == self.source_sel and self.mo_list.count():
             return
         self.source_sel = sid
-        self._fill_transcript()
+        if self.player.mode == "source":
+            self._fill_transcript()
         self._load_moments(sid)
 
     def _build_media(self, path, ntracks, thumbs=True):
@@ -477,24 +491,64 @@ class MainWindow(QMainWindow):
         self.msg("waveforms/thumbnails ready")
 
     def _fill_transcript(self):
-        self.tr_list.clear()
-        s = self.project.sources.get(self.source_sel)
-        if not s or not s.srt:
-            self.tr_list.addItem("(no .srt next to this recording: run stream_subs.py on it)")
+        """Timeline mode: the subtitles as they fall on the edit, in timeline time. Source viewer: the
+        recording's own transcript, in source time. The line at the playhead is highlighted (see _follow)."""
+        if not hasattr(self, "tr_list"):
             return
+        self.tr_list.clear()
+        self._tr_items, self._tr_cur = {}, None
         q = self.tr_search.text().strip().lower()
-        n = 0
-        for a, b, text in media.load_srt(s.srt):
+        if self.player.mode == "timeline":
+            self._tr_kind, sid = "timeline", None
+            self._tr_cues = self.project.timeline_subs(media.load_srt)
+            self.tr_label.setText("Timeline (follows the edit)")
+            empty = "(no subtitles on the timeline: the clips' recordings have no .srt)" if self.project.clips \
+                else "(the timeline is empty)"
+        else:
+            sid = self.player.source_id or self.source_sel
+            s = self.project.sources.get(sid)
+            self._tr_kind = "source"
+            self._tr_cues = media.load_srt(s.srt) if s and s.srt else []
+            self.tr_label.setText(f"Source {sid} ({Path(s.path).name})" if s else "Source")
+            empty = "(no .srt next to this recording: run stream_subs.py on it)"
+        if not self._tr_cues:
+            self.tr_list.addItem(empty)
+            return
+        for i, (a, b, text) in enumerate(self._tr_cues):
             if q and q not in text.lower():
                 continue
             it = QListWidgetItem(f"{fmt_t(a, ms=False)}  {text}")
-            it.setData(Qt.ItemDataRole.UserRole, (s.id, a))
+            it.setData(Qt.ItemDataRole.UserRole, (self._tr_kind, sid, a))
             if text.startswith("COPILOT:"):
                 it.setForeground(QColor(render.ORANGE))
             self.tr_list.addItem(it)
-            n += 1
-            if n > 4000:
-                break
+            self._tr_items[i] = it
+        self._follow(self.player.position(), force=True)
+
+    def _follow(self, t, force=False):
+        """Keep the transcript at the playhead: the last line that started is highlighted (bright while it is
+        being spoken, dim in the pause after it) and, with Follow on, scrolled to the centre."""
+        if not self._tr_cues:
+            return
+        i = media.last_started(self._tr_cues, t)
+        speaking = i is not None and media.cue_index(self._tr_cues, t) == i
+        if (i, speaking) == self._tr_cur and not force:
+            return
+        old = self._tr_items.get(self._tr_cur[0]) if self._tr_cur else None
+        if old is not None:
+            old.setBackground(QColor(0, 0, 0, 0))
+        self._tr_cur = (i, speaking)
+        it = self._tr_items.get(i)
+        if it is None and i is not None and self._tr_items:   # line hidden by the search: nearest shown one
+            shown = [k for k in self._tr_items if k <= i]
+            it = self._tr_items[shown[-1]] if shown else None
+        if it is not None:
+            it.setBackground(QColor("#2d4a6e") if speaking else QColor("#222c38"))
+            self._tr_cur = (list(self._tr_items.keys())[list(self._tr_items.values()).index(it)], speaking)
+            if self.tr_follow.isChecked():
+                self.tr_list.scrollToItem(it, QListWidget.ScrollHint.PositionAtCenter)
+        elif self.tr_follow.isChecked() and i is None:
+            self.tr_list.scrollToTop()
 
     def _load_moments(self, sid):
         s = self.project.sources.get(sid)
@@ -534,9 +588,17 @@ class MainWindow(QMainWindow):
 
     def _jump_item(self, it):
         d = it.data(Qt.ItemDataRole.UserRole)
-        if d:
-            sid, t = d
-            self.open_source(sid, max(0.0, t - 2))
+        if not d:
+            return
+        if len(d) == 3:                       # transcript line
+            kind, sid, t = d
+            if kind == "timeline":
+                self._timeline_seek(t)
+            else:
+                self.player.seek(t)
+            return
+        sid, t = d                            # moment (clipper marker / journal event): source time
+        self.open_source(sid, max(0.0, t - 2))
 
     # ------------------------------------------------------------ source viewer
     def open_source(self, sid, t=None):
@@ -600,6 +662,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ transport / timeline sync
     def _on_time(self, t):
         self.time_lbl.setText(fmt_t(t) + ("  (source)" if self.player.mode == "source" else ""))
+        self._follow(t)
         if self.player.mode == "timeline":
             self.timeline.set_playhead(t)
 

@@ -52,3 +52,27 @@ def test_import_longform_edl(rec, tmp_path):
     assert [(m.t, m.label) for m in p.markers] == [(0, "Intro")]
     assert p.overlays[0].text == "Intro" and p.overlays[0].dur == 4.6
     assert len(p._undo) == 1
+
+
+def test_cue_index():
+    cues = [(1.0, 2.0, "a"), (3.0, 4.0, "b"), (10.0, 12.0, "c")]
+    assert media.cue_index(cues, 0.5) is None
+    assert media.cue_index(cues, 1.0) == 0
+    assert media.cue_index(cues, 2.3) == 0          # held 0.5 s after it ends
+    assert media.cue_index(cues, 2.6) is None
+    assert media.cue_index(cues, 3.5) == 1
+    assert media.cue_index(cues, 11) == 2
+    assert media.cue_index([], 5) is None
+
+
+def test_missing_recording_has_no_media(tmp_path):
+    gone = str(tmp_path / "deleted_after_upload.mkv")
+    assert media.load_peaks(gone, 3) == [None, None, None]
+    assert media.list_thumbs(gone) == []
+
+
+def test_last_started():
+    cues = [(1.0, 2.0, "a"), (3.0, 4.0, "b")]
+    assert media.last_started(cues, 0.5) is None
+    assert media.last_started(cues, 2.8) == 0      # in the pause after "a"
+    assert media.last_started(cues, 50) == 1

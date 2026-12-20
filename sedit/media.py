@@ -75,6 +75,23 @@ def load_srt(path):
     return out
 
 
+def last_started(cues, t):
+    """Index of the last cue that started at or before t (the playhead's place in the transcript), or None."""
+    import bisect
+    i = bisect.bisect_right([c[0] for c in cues], t) - 1
+    return i if i >= 0 else None
+
+
+def cue_index(cues, t, hold=0.5):
+    """Index of the cue being spoken at time t in cues [(start, end, ...)] sorted by start, or None.
+    A cue stays current for `hold` seconds after it ends, so the highlight doesn't flicker between lines."""
+    import bisect
+    i = bisect.bisect_right([c[0] for c in cues], t) - 1
+    if i >= 0 and t < cues[i][1] + hold:
+        return i
+    return None
+
+
 def cache_dir(path):
     st = os.stat(path)
     key = hashlib.sha1(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
@@ -123,7 +140,11 @@ def build_peaks(path, ntracks, cancel=lambda: False):
 
 
 def load_peaks(path, ntracks):
+    """Per-track peak arrays (None where not built). A missing recording (e.g. deleted after upload) gives
+    all None instead of an error, so a project whose files are gone still opens."""
     import numpy as np
+    if not os.path.exists(path):
+        return [None] * ntracks
     res = []
     for p in peaks_paths(path, ntracks):
         res.append(np.load(p) if p.exists() else None)
@@ -158,7 +179,9 @@ def build_thumbs(path, cancel=lambda: False):
 
 
 def list_thumbs(path):
-    """[(seconds, file)] sorted, for whatever thumbnails exist so far."""
+    """[(seconds, file)] sorted, for whatever thumbnails exist so far ([] if the recording is gone)."""
+    if not os.path.exists(path):
+        return []
     d = thumbs_dir(path)
     if not d.exists():
         return []

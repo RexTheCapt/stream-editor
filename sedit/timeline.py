@@ -1,5 +1,6 @@
 """Timeline widget: ruler + markers, overlay lane, video lane (filmstrip), one lane per OBS audio track
-(waveforms, per-clip on/off), music lane. Mouse: click to select / seek, drag a body to move, drag an edge
+(waveforms, per-clip on/off), music lane. Mouse: click or drag on the ruler to move the playhead; clicks in
+the lanes only select (never seek). Drag a body to move, drag an edge
 to trim or extend, Ctrl+wheel to zoom, wheel to scroll, double-click an audio segment to toggle that track
 for the clip. Edits are applied once on release, so one drag = one undo step."""
 from __future__ import annotations
@@ -525,11 +526,14 @@ class Timeline(QWidget):
                 on = not self.project.settings.lane_mute.get(str(h.track))
                 dispatch(self, ["lane-mute", str(h.track), "on" if on else "off"])
             return
-        if h.kind in ("ruler", "empty"):
-            if not (e.modifiers() & Qt.KeyboardModifier.ControlModifier):
-                self._select([])
+        if h.kind == "ruler":
+            # only the ruler moves the playhead (click or drag); clicks in the lanes just select
             self._drag = {"mode": "scrub", "hit": h}
             self.seek_requested.emit(t)
+            return
+        if h.kind == "empty":
+            if not (e.modifiers() & Qt.KeyboardModifier.ControlModifier):
+                self._select([])
             return
         item = h.item
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -628,8 +632,6 @@ class Timeline(QWidget):
                         self.project.set_times(item.id, d["new_t"])
                     else:
                         self.project.set_times(item.id, d["new_start"])
-            elif d["mode"] in ("move", "move_clip", "trim", "none") and item is not None and not isinstance(item, Marker):
-                self.seek_requested.emit(self.t_of(e.position().x()))
         except Exception as ex:   # noqa: BLE001
             self.status.emit(str(ex))
         self.update()
@@ -679,7 +681,7 @@ class Timeline(QWidget):
             a.setEnabled(enabled)
             a.triggered.connect(lambda: self._safe(fn))
             m.addAction(a)
-        act("Split here (S)", lambda: (self.seek_requested.emit(t), p.split(t)))
+        act("Split here", lambda: p.split(t))
         act("Split all lanes here", lambda: p.split(t, lanes=("video", "overlays", "music")))
         if h.item is not None:
             m.addSeparator()
