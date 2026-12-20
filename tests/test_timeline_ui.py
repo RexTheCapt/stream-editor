@@ -121,3 +121,38 @@ def test_sub_dialog_ctrl_enter_saves(app, key):
         assert d.result_values == ("fixed", 10.0, 12.0)
         assert d.result() == SubDialog.DialogCode.Accepted
     assert d.text.toPlainText() == "fixed"   # Ctrl+Enter didn't insert a newline
+
+
+def _cut_x(w, p):
+    return w.x_of(p.clips[0].length)          # the cut between clip 1 (0-10) and clip 2 (10-20)
+
+
+def test_resize_at_cut_prefers_selected_clip(widget):
+    w, p, seeks = widget
+    a, b = p.clips
+    y = int(w.lane_rects()["video"].center().y())
+    for dx in (-3, 0, 3):                      # just left of, on, and just right of the cut
+        pos = QPoint(int(_cut_x(w, p)) + dx, y)
+        w.select([])
+        h = w.hit(pos)
+        assert (h.item, h.edge) == (a, "out")  # nothing selected: left clip's out edge, as before
+        w.select([b.id])
+        h = w.hit(pos)
+        assert (h.item, h.edge) == (b, "in")   # right clip selected: its in edge wins
+        w.select([a.id])
+        h = w.hit(pos)
+        assert (h.item, h.edge) == (a, "out")
+
+
+def test_drag_cut_resizes_selected_clip(widget):
+    w, p, seeks = widget
+    a, b = p.clips
+    w.select([b.id])
+    y = int(w.lane_rects()["video"].center().y())
+    x = int(_cut_x(w, p))
+    QTest.mousePress(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x, y))
+    QTest.mouseMove(w, QPoint(x + 40, y))      # 2 s to the right
+    QTest.mouseRelease(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x + 40, y))
+    assert (a.sin, a.sout) == (0, 10)          # left clip untouched
+    assert abs(b.sin - 22) < 0.1 and b.sout == 30   # right clip's in point moved
+    assert seeks == []

@@ -466,31 +466,38 @@ class Timeline(QWidget):
             if abs(x - x1) <= EDGE:
                 return "out"
             return None
-        if lanes["video"].contains(pos):
-            for c, st in zip(self.project.clips, self.project.starts()):
-                x0, x1 = self.x_of(st), self.x_of(st + c.length)
+
+        def pick(kind, spans):
+            """spans: [(item, x0, x1)] in lane order. Where two items' grab zones overlap (e.g. the cut between
+            two clips), a selected item wins, so the clip you selected is the one that gets resized; otherwise
+            the first match in lane order, as before."""
+            cands = []
+            for it, x0, x1 in spans:
                 if x0 - EDGE <= x <= x1 + EDGE:
                     e = edge_of(x0, x1)
                     if e or x0 <= x <= x1:
-                        return Hit("clip", c, e)
-            return Hit("empty")
+                        cands.append((it, e))
+            if not cands:
+                return Hit("empty")
+            sel = [c for c in cands if c[0].id in self.selected]
+            it, e = (sorted(sel, key=lambda c: c[1] is None)[0] if sel else cands[0])
+            return Hit(kind, it, e)
+
+        if lanes["video"].contains(pos):
+            return pick("clip", [(c, self.x_of(st), self.x_of(st + c.length))
+                                 for c, st in zip(self.project.clips, self.project.starts())])
         if lanes["overlay"].contains(pos):
             lr = lanes["overlay"]
+            n = max(1, max((getattr(q, "_row", 0) for q in self.project.overlays), default=0) + 1)
+            rh = (lr.height() - 4) / n
+            spans = []
             for o in sorted(self.project.overlays, key=lambda o: -getattr(o, "_row", 0)):
-                x0, x1 = self.x_of(o.start), self.x_of(o.end)
-                if x0 - EDGE <= x <= x1 + EDGE:
-                    n = max(1, max((getattr(q, "_row", 0) for q in self.project.overlays), default=0) + 1)
-                    rh = (lr.height() - 4) / n
-                    row = getattr(o, "_row", 0)
-                    if lr.top() + 2 + row * rh <= y <= lr.top() + 2 + (row + 1) * rh:
-                        return Hit("overlay", o, edge_of(x0, x1))
-            return Hit("empty")
+                row = getattr(o, "_row", 0)
+                if lr.top() + 2 + row * rh <= y <= lr.top() + 2 + (row + 1) * rh:
+                    spans.append((o, self.x_of(o.start), self.x_of(o.end)))
+            return pick("overlay", spans)
         if lanes["music"].contains(pos):
-            for a in self.project.music:
-                x0, x1 = self.x_of(a.start), self.x_of(a.end)
-                if x0 - EDGE <= x <= x1 + EDGE:
-                    return Hit("music", a, edge_of(x0, x1))
-            return Hit("empty")
+            return pick("music", [(a, self.x_of(a.start), self.x_of(a.end)) for a in self.project.music])
         for name, r in lanes.items():
             if name.startswith("a") and r.contains(pos):
                 i, c, _ = self.project.clip_at(t)
