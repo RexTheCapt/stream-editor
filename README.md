@@ -13,6 +13,10 @@ stream-editor [project.sedit.json | recording.mkv | ed-longform edl.json]
   edit); in the source viewer, the recording's own `.srt` (from `stream_subs.py`). Copilot lines are orange.
   The line at the playhead is highlighted and kept in view (untick *Follow* to scroll freely). *Moments* shows
   clipper "clip that" markers (★) and Elite Dangerous journal events. Double-click any line to jump there.
+- **Closing during an export**: the export keeps going. The editor closes and a small window shows the
+  progress (with time left, *Open folder* and *Cancel export*). It closes by itself when the video is done
+  and a desktop notification says so; if the export fails it stays open with the error. Closing that window
+  asks whether to cancel the export.
 - **Editing the transcript**: in the Transcript tab press **F2** (or right-click → *Edit line…*) to change a
   line's text and start/end (**Ctrl+Enter** saves), **Del** to remove lines, **+** to add a line at the playhead, and **A→B** to
   replace a word in every line (e.g. a system name Whisper misheard). Right-click also has *Start/End at

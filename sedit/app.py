@@ -22,6 +22,7 @@ from .model import EditError, Marker, Project, fmt_t
 from .player import Player
 from .server import CommandServer
 from .sub_dialog import SubDialog
+from .export_window import ExportWindow
 from .timeline import Timeline
 
 OBS_DIR = Path.home() / "storage/Videos/OBS"
@@ -76,6 +77,7 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool.globalInstance()
         self.project = Project()
         self.export_thread = None
+        self.export_window = None
         self.export_state = {"running": False}
         self.source_sel = None
         self._media_jobs = set()
@@ -457,11 +459,21 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             e.ignore()
             return
-        if self.export_thread and self.export_thread.isRunning():
-            self.export_thread.cancelled = True
-            self.export_thread.wait(5000)
+        exporting = bool(self.export_thread and self.export_thread.isRunning())
         self.server.close()
+        self.autosave_timer.stop()
+        self.claude.stop()
         self.player.shutdown()
+        if exporting:
+            # keep exporting: the export renders its own copy of the project, so the editor can go away.
+            # A small window follows it and closes when it is done; the app quits with that last window.
+            self.export_window = ExportWindow(self.export_state["output"], self.export_state.get("started"),
+                                              self.export_state.get("progress", 0.0),
+                                              self.export_state.get("message", "exporting"))
+            self.bridge.export_progress.connect(self.export_window.on_progress)
+            self.bridge.export_done.connect(lambda r: self.export_window.on_done(r, render.Cancelled))
+            self.export_window.cancel_requested.connect(self.cancel_export)
+            self.export_window.show()
         e.accept()
 
     # ------------------------------------------------------------ sources
@@ -1039,6 +1051,9 @@ class MainWindow(QMainWindow):
         self.export_state.update(progress=round(f, 3), message=m)
 
     def _export_done(self, r):
+        if getattr(self, "export_window", None) is not None:   # editor already closed: that window reports it
+            self.export_state["running"] = False
+            return
         self.progress.setVisible(False)
         self.cancel_btn.setVisible(False)
         self.export_state["running"] = False
