@@ -137,8 +137,11 @@ def parse_t(s):
         return float(s)
     s = str(s).strip()
     v = 0.0
-    for p in s.split(":"):
-        v = v * 60 + float(p)
+    try:
+        for p in s.split(":"):
+            v = v * 60 + float(p)
+    except ValueError:
+        raise EditError(f"not a time: {s!r} (use seconds or h:mm:ss.ms)") from None
     return v
 
 

@@ -16,6 +16,8 @@ def test_parse_t():
     assert parse_t("1:02:03.5") == 3723.5
     assert parse_t("2:03") == 123
     assert parse_t(7) == 7.0
+    with pytest.raises(EditError):
+        parse_t("nope")
 
 
 def test_add_and_layout():
