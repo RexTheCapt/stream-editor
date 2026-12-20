@@ -234,8 +234,11 @@ def write_ttml(path, cues):
 def write_chapters(project, out):
     ch = project.chapters()
     txt = out.with_name(out.stem + "_chapters.txt")
-    txt.write_text("".join(f"{fmt_t(t, ms=False)[2:] if t < 3600 else fmt_t(t, ms=False)} {label}\n"
-                           for t, label in ch) if ch else "")
+    if ch:
+        txt.write_text("".join(f"{fmt_t(t, ms=False)[2:] if t < 3600 else fmt_t(t, ms=False)} {label}\n"
+                               for t, label in ch))
+    else:
+        txt.unlink(missing_ok=True)    # no chapters: no file (and none left over from an earlier export)
     meta = out.with_name(out.stem + ".ffmeta")
     end = project.video_duration
     body = ";FFMETADATA1\n"
@@ -301,10 +304,15 @@ def export(project: Project, out, load_srt, progress=lambda frac, msg: None, can
     # subtitles + chapters
     cues = project.timeline_subs(load_srt)
     srt = out.with_suffix(".srt")
-    write_srt(srt, cues)
-    write_ass(out.with_suffix(".ass"), cues, project.settings.width, project.settings.height)
     if cues:
+        write_srt(srt, cues)
+        write_ass(out.with_suffix(".ass"), cues, project.settings.width, project.settings.height)
         write_ttml(out.with_suffix(".ttml"), cues)
+    else:
+        # nothing to subtitle (e.g. the recording has no .srt): write no sidecars, and remove ones an earlier
+        # export to the same name left, so they can't be uploaded next to a video they don't match
+        for ext in (".srt", ".ass", ".ttml"):
+            out.with_suffix(ext).unlink(missing_ok=True)
     _, meta, has_ch = write_chapters(project, out)
 
     # loudness: measure the final mix, then one gain + limiter
@@ -336,6 +344,7 @@ def export(project: Project, out, load_srt, progress=lambda frac, msg: None, can
     run_ffmpeg(cmd, lambda t: progress(0.92 + 0.08 * min(1, t / total), "writing final file"), cancel)
     tmp.replace(out)
     meta.unlink(missing_ok=True)
-    progress(1.0, f"done: {out.name} ({fmt_t(total, ms=False)}, gain {gain:+.1f} dB)")
+    progress(1.0, f"done: {out.name} ({fmt_t(total, ms=False)}, gain {gain:+.1f} dB"
+                  + ("" if cues else ", no subtitles") + ")")
     return {"output": str(out), "duration": total, "gain_db": round(gain, 2), "subtitles": len(cues),
             "chapters": len(project.chapters())}

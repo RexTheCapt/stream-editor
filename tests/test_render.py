@@ -111,3 +111,26 @@ def test_run_ffmpeg_survives_chatty_stderr():
     err = render.run_ffmpeg(cmd, lambda _t: None)
     assert time.time() - t < 30
     assert "Integrated loudness" in err      # the summary at the end of stderr is kept
+
+
+def test_export_without_subtitles_or_chapters(rec, tmp_path):
+    """A recording with no .srt and no chapter markers: a plain video, and no empty or stale sidecars."""
+    p = Project()
+    info = media.probe(rec)
+    info["srt"] = None                                # as if stream_subs.py was never run
+    s = p.add_source(info)
+    p.add_clip(s.id, 0.5, 2.5)
+    out = tmp_path / "plain.mp4"
+    for ext in (".srt", ".ass", ".ttml"):              # left by an earlier export with subtitles
+        out.with_suffix(ext).write_text("stale")
+    out.with_name("plain_chapters.txt").write_text("00:00 stale\n")
+    msgs = []
+    res = render.export(p, out, media.load_srt, progress=lambda f, m: msgs.append(m), encoder="libx264")
+    assert res["subtitles"] == 0 and res["chapters"] == 0
+    kinds = [x["codec_type"] for x in streams(out)["streams"] if x["codec_type"] != "data"]
+    assert kinds == ["video", "audio"]
+    assert not streams(out).get("chapters")
+    for ext in (".srt", ".ass", ".ttml"):
+        assert not out.with_suffix(ext).exists()
+    assert not out.with_name("plain_chapters.txt").exists()
+    assert "no subtitles" in msgs[-1]
