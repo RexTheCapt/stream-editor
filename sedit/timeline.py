@@ -435,6 +435,11 @@ class Timeline(QWidget):
             p.setPen(QPen(C_SNAP, 3))
             p.drawLine(QPointF(x, vr.top()), QPointF(x, vr.bottom()))
             return
+        if isinstance(item, Marker) and "ghost" in d:     # a marker: show where it will land, ruler to bottom
+            x = self.x_of(d["ghost"][0])
+            p.setPen(QPen(QColor("#ffb000"), 2, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
+            return
         if d["mode"] in ("move", "trim"):
             a, b = d["ghost"]
             lane = lanes["overlay"] if isinstance(item, Overlay) else lanes["music"] if isinstance(item, AudioClip) \
@@ -607,9 +612,19 @@ class Timeline(QWidget):
             a0, a1 = item.start, item.end
             if d["mode"] == "move":
                 ns = max(0.0, a0 + dt)
+                dur = a1 - a0
+                # snap whichever edge (start or end) is nearest a snap point; the guide line shows that point
                 s1 = self.snap(ns, exclude=(a0, a1))
-                s2 = self.snap(ns + (a1 - a0), exclude=(a0, a1)) - (a1 - a0)
-                ns = s1 if abs(s1 - ns) <= abs(s2 - ns) else s2
+                l1 = self._snap_line
+                s2 = self.snap(ns + dur, exclude=(a0, a1))
+                l2 = self._snap_line
+                opts = [(abs(s1 - ns), s1, l1)] if l1 is not None else []
+                if l2 is not None:
+                    opts.append((abs(s2 - (ns + dur)), s2 - dur, l2))
+                if opts:
+                    _, ns, self._snap_line = min(opts, key=lambda o: o[0])
+                else:
+                    self._snap_line = None
                 d["new_start"] = max(0.0, ns)
                 d["ghost"] = (d["new_start"], d["new_start"] + a1 - a0)
             elif d["hit"].edge == "in":

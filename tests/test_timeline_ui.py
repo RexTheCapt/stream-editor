@@ -156,3 +156,54 @@ def test_drag_cut_resizes_selected_clip(widget):
     assert (a.sin, a.sout) == (0, 10)          # left clip untouched
     assert abs(b.sin - 22) < 0.1 and b.sout == 30   # right clip's in point moved
     assert seeks == []
+
+
+def _drag(w, a, b):
+    QTest.mousePress(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, a)
+    mid = QPoint((a.x() + b.x()) // 2, a.y())
+    QTest.mouseMove(w, mid)
+    QTest.mouseMove(w, b)
+    QTest.mouseRelease(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, b)
+
+
+def test_overlay_start_snaps_to_cut(widget):
+    w, p, seeks = widget
+    o = p.overlays[0]                                  # 2-6 s; cut between clips at 10 s
+    y = int(w.lane_rects()["overlay"].center().y())
+    _drag(w, QPoint(int(w.x_of(3)), y), QPoint(int(w.x_of(3 + 8.2)), y))   # start lands at 10.2: 4 px off
+    assert abs(o.start - 10) < 1e-6 and abs(o.end - 14) < 1e-6
+
+
+def test_overlay_end_snaps_to_cut(widget):
+    w, p, seeks = widget
+    o = p.overlays[0]
+    y = int(w.lane_rects()["overlay"].center().y())
+    _drag(w, QPoint(int(w.x_of(3)), y), QPoint(int(w.x_of(3 + 3.8)), y))   # end lands at 9.8: 4 px off the cut
+    assert abs(o.end - 10) < 1e-6 and abs(o.start - 6) < 1e-6
+
+
+def test_overlay_far_from_snap_points_moves_freely(widget):
+    w, p, seeks = widget
+    o = p.overlays[0]
+    y = int(w.lane_rects()["overlay"].center().y())
+    _drag(w, QPoint(int(w.x_of(3)), y), QPoint(int(w.x_of(3 + 15)), y))    # 17-21: nothing within 9 px
+    assert abs(o.start - 17) < 0.06 and abs(o.dur - 4) < 1e-6
+
+
+def test_snap_guide_matches_the_snapped_edge(widget):
+    w, p, seeks = widget
+    y = int(w.lane_rects()["overlay"].center().y())
+    QTest.mousePress(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(w.x_of(3)), y))
+    QTest.mouseMove(w, QPoint(int(w.x_of(5)), y))
+    QTest.mouseMove(w, QPoint(int(w.x_of(3 + 8.2)), y))                    # start near the 10 s cut
+    assert w._snap_line == 10 and w._drag["ghost"] == (10, 14)
+    QTest.mouseRelease(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(w.x_of(11.2)), y))
+
+
+def test_marker_snaps_to_cut(widget):
+    w, p, seeks = widget
+    m = p.add_marker(4, "Chapter")
+    x0 = int(w.x_of(4))
+    _drag(w, QPoint(x0, tl.RULER // 2), QPoint(int(w.x_of(9.8)), tl.RULER // 2))
+    assert abs(m.t - 10) < 1e-6
+    assert seeks == []                                  # dragging a marker doesn't move the playhead
