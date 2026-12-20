@@ -104,3 +104,20 @@ def test_sub_dialog_values(app):
     d2.end.setText("9")              # ends before it starts: refused, dialog stays open
     d2._ok()
     assert d2.result_values is None
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_sub_dialog_ctrl_enter_saves(app, key):
+    from sedit.sub_dialog import SubDialog
+    d = SubDialog(None, "Edit", "old", 10.0, 12.0, 30.0)
+    d.show()
+    d.activateWindow()
+    d.text.setFocus()
+    d.text.setPlainText("fixed")
+    for w in (d.text, d.end):              # from the text box and from a time field
+        d.result_values = None
+        d.setResult(0)
+        QTest.keyClick(w, key, Qt.KeyboardModifier.ControlModifier)
+        assert d.result_values == ("fixed", 10.0, 12.0)
+        assert d.result() == SubDialog.DialogCode.Accepted
+    assert d.text.toPlainText() == "fixed"   # Ctrl+Enter didn't insert a newline

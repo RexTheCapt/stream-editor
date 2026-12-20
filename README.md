@@ -14,7 +14,7 @@ stream-editor [project.sedit.json | recording.mkv | ed-longform edl.json]
   The line at the playhead is highlighted and kept in view (untick *Follow* to scroll freely). *Moments* shows
   clipper "clip that" markers (★) and Elite Dangerous journal events. Double-click any line to jump there.
 - **Editing the transcript**: in the Transcript tab press **F2** (or right-click → *Edit line…*) to change a
-  line's text and start/end, **Del** to remove lines, **+** to add a line at the playhead, and **A→B** to
+  line's text and start/end (**Ctrl+Enter** saves), **Del** to remove lines, **+** to add a line at the playhead, and **A→B** to
   replace a word in every line (e.g. a system name Whisper misheard). Right-click also has *Start/End at
   playhead* and *Restore original*. Edits are stored in the project and undo with Ctrl+Z; the recording's
   `.srt` is never changed, so re-running `stream_subs.py` adds new lines without losing your fixes.
